@@ -84,49 +84,102 @@ func (r *RTKService) calibrationSolverBinary() string {
 // ProcessPPP запускает PPP обработку с использованием точных файлов.
 // deviceType выбирает бинарь: "mobile" → rnx2rtkPhone, иначе rnx2rtkp.
 func (r *RTKService) ProcessPPP(roverObs, navFile, sp3File, clkFile, configPath, taskID, deviceType string) (string, error) {
+	for _, input := range []struct{ name, path string }{
+		{"observation", roverObs}, {"navigation", navFile},
+		{"SP3", sp3File}, {"CLK", clkFile}, {"config", configPath},
+	} {
+		if strings.TrimSpace(input.path) == "" {
+			return "", fmt.Errorf("PPP: missing %s file path", input.name)
+		}
+		info, err := os.Stat(absPath(input.path))
+		if err != nil {
+			return "", fmt.Errorf("PPP: %s file %s: %w", input.name, input.path, err)
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return "", fmt.Errorf("PPP: invalid or empty %s file: %s", input.name, input.path)
+		}
+	}
+
 	taskDir := filepath.Join(r.workDir, taskID)
-	os.MkdirAll(taskDir, 0755)
+	if err := os.MkdirAll(taskDir, 0755); err != nil {
+		return "", fmt.Errorf("PPP task directory: %w", err)
+	}
 	outputFile := absPath(filepath.Join(taskDir, "output.pos"))
 	statFile := r.statPath(taskID)
+	if err := os.Remove(outputFile); err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("PPP: remove previous output: %w", err)
+	}
 
-	// Все пути — абсолютные, чтобы решатель работал из любой CWD
 	args := []string{
 		"-k", absPath(configPath),
-		"-c",
-		"-y", "2",
-		"-stat", statFile,
+		"-c", "-y", "2", "-x", "3", "-stat", statFile,
 		"-o", outputFile,
-		absPath(roverObs),
+		absPath(roverObs), absPath(navFile), absPath(sp3File), absPath(clkFile),
 	}
-
-	if navFile != "" {
-		args = append(args, absPath(navFile), absPath(sp3File), absPath(clkFile))
-	}
-
 	binPath := r.solverBinary(deviceType)
 	r.logger.Infof("Running PPP: %s %s", binPath, strings.Join(args, " "))
-
-	cmd := exec.Command(binPath, args...)
-	// Запускаем из директории бинарника — rnx2rtkp может искать ресурсы рядом с собой
-	cmd.Dir = filepath.Dir(binPath)
+	startTime := time.Now()
 
 	var stdout, stderr bytes.Buffer
+	completed := false
+	diagnosticDir := absPath(filepath.Join(r.workDir, "_diagnostics", taskID))
+	// Preserve diagnostics before MeasurementService removes the task directory.
+	defer func() {
+		if completed {
+			return
+		}
+		if err := os.MkdirAll(diagnosticDir, 0755); err != nil {
+			r.logger.Errorf("PPP diagnostics directory: %v", err)
+			return
+		}
+		for _, item := range []struct{ src, name string }{
+			{absPath(configPath), "processing.conf"},
+			{outputFile, "output.pos"},
+			{outputFile + ".trace", "output.pos.trace"},
+			{outputFile + ".stat", "output.pos.stat"},
+			{statFile, "residuals.stat"},
+		} {
+			data, err := os.ReadFile(item.src)
+			if err != nil {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(diagnosticDir, item.name), data, 0644); err != nil {
+				r.logger.Errorf("PPP diagnostic save %s: %v", item.name, err)
+			}
+		}
+		log := "stdout:\n" + stdout.String() + "\nstderr:\n" + stderr.String()
+		if err := os.WriteFile(filepath.Join(diagnosticDir, "solver.log"), []byte(log), 0644); err != nil {
+			r.logger.Errorf("PPP solver log save: %v", err)
+		}
+		r.logger.Errorf("PPP failed: task=%s; diagnostics=%s", taskID, diagnosticDir)
+	}()
+	cmd := exec.Command(binPath, args...)
+	cmd.Dir = filepath.Dir(binPath)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-
-	startTime := time.Now()
-	err := cmd.Run()
-	duration := time.Since(startTime).Seconds()
-
-	if err != nil {
-		r.logger.Errorf("%s failed: %v, stderr: %s", filepath.Base(binPath), err, stderr.String())
-		return "", fmt.Errorf("PPP processing failed: %w", err)
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("Ошибка запуска решателя PPP: %w. Диагностика сохранена", err)
 	}
 
-	r.logger.Infof("PPP completed in %.2f seconds, output: %s", duration, outputFile)
-	r.warnMissingStat(statFile, filepath.Base(binPath))
-	r.logger.Debugf("stdout: %s", stdout.String())
+	data, err := os.ReadFile(outputFile)
+	if err != nil {
+		return "", fmt.Errorf("Решатель PPP не создал файл координат. Диагностика сохранена")
+	}
+	hasSolution := false
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "%") && !strings.HasPrefix(line, "#") {
+			hasSolution = true
+			break
+		}
+	}
+	if !hasSolution {
+		return "", fmt.Errorf("Решатель PPP завершился без координат. Диагностика сохранена")
+	}
 
+	r.logger.Infof("PPP completed in %.2f seconds, output: %s", time.Since(startTime).Seconds(), outputFile)
+	r.warnMissingStat(statFile, filepath.Base(binPath))
+	completed = true
 	return outputFile, nil
 }
 

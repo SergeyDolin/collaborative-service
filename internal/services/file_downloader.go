@@ -250,10 +250,12 @@ func (d *FileDownloader) DownloadBroadcastEphemeris(date time.Time, taskID strin
 
 		if err := d.downloadFile(url, localFile); err != nil {
 			d.logger.Warnf("[%s] Failed to download BRDC from BKG: %v, trying CDDIS...", taskID, err)
-			url = fmt.Sprintf("https://cddis.nasa.gov/archive/gnss/data/daily/%d/brdc/brdc%03d0.%02dn.gz",
-				year, doy, year%100)
-			if err := d.downloadFile(url, localFile); err != nil {
-				return "", fmt.Errorf("failed to download broadcast ephemeris: %w", err)
+			// Reuse anonymous FTPS, as for precise products. HTTPS may return
+			// an Earthdata login page rather than the navigation archive.
+			remote := fmt.Sprintf("/gnss/data/daily/%d/%03d/%02dp/BRDC00IGS_R_%d%03d0000_01D_MN.rnx.gz",
+				year, doy, year%100, year, doy)
+			if err := d.downloadFTP(remote, localFile); err != nil {
+				return "", fmt.Errorf("failed to download broadcast ephemeris via CDDIS FTPS: %w", err)
 			}
 		}
 
@@ -702,126 +704,142 @@ type PPPProductSet struct {
 	ClockFile     string
 	ERPFile       string
 	BIAFile       string
+	AttitudeFile  string
 }
 
-type wumProductCandidate struct {
+type cnesProductCandidate struct {
 	label   string
 	dir     string
 	sp3Name string
 	clkName string
 	erpName string
 	biaName string
+	attName string
 }
 
-// DownloadWUMPPPProducts скачивает единый согласованный комплект WUM0MGXRAP
-// для PPP/PPP-AR: SP3 + CLK + BIA и, если доступен, ERP.
+// DownloadCNESPPPProducts скачивает финальный комплект GRG0MGXFIN
+// для PPP/PPP-AR: SP3 + CLK + BIA + ATT и, если доступен, ERP.
 //
 // ВАЖНО:
-//   - для PPP-AR используется только WUM0MGXRAP;
-//   - WUM0MGXFIN здесь намеренно не используется: RAP содержит all-frequency
-//     code/phase OSB, необходимые в том числе для GPS L1/L5;
-//   - все файлы берутся из одной серии и одного analysis center;
+//   - для PPP-AR используется согласованная серия GRG0MGXFIN;
+//   - орбиты, часы и OSB берутся из GRG0MGXFIN;
+//   - ERP, если доступен, берётся из недельного GRG0OPSFIN того же центра;
 //   - недостающие продукты не добираются у CODE/IGS/GFZ/CAS;
-//   - CDDIS хранит WUM/MGEX продукты в обычном каталоге GPS-недели
+//   - CDDIS хранит GRG products в обычном каталоге GPS-недели
 //     /gnss/products/WWWW/;
-//   - отдельные имена wum_rap_* исключают использование старого FIN/смешанного
+//   - отдельные имена grg_fin_* исключают использование старого RAP/смешанного
 //     кэша после изменения логики загрузки.
-func (d *FileDownloader) DownloadWUMPPPProducts(date time.Time, taskID string, requireBIA bool) (*PPPProductSet, error) {
-	week, _ := getGPSWeekAndDOW(date)
+func (d *FileDownloader) DownloadCNESPPPProducts(date time.Time, taskID string, requireBIA bool) (*PPPProductSet, error) {
+	week, dow := getGPSWeekAndDOW(date)
 	year, doy := getYearDay(date)
+	weekStartYear, weekStartDOY := getYearDay(date.UTC().AddDate(0, 0, -dow))
 
 	cacheDir, err := d.cacheDateDir(date)
 	if err != nil {
 		return nil, fmt.Errorf("cache dir: %w", err)
 	}
 
-	sp3Out := filepath.Join(cacheDir, "wum_rap_sp3.sp3")
-	clkOut := filepath.Join(cacheDir, "wum_rap_clk.clk")
-	erpOut := filepath.Join(cacheDir, "wum_rap_erp.erp")
-	biaOut := filepath.Join(cacheDir, "wum_rap_bia.bia")
-	cacheKey := "ppp_wum_rap_" + date.Format("20060102")
+	sp3Out := filepath.Join(cacheDir, "grg_fin_sp3.sp3")
+	clkOut := filepath.Join(cacheDir, "grg_fin_clk.clk")
+	erpOut := filepath.Join(cacheDir, "grg_fin_erp.erp")
+	biaOut := filepath.Join(cacheDir, "grg_fin_bia.bia")
+	attOut := filepath.Join(cacheDir, "grg_fin_att.obx")
+	cacheKey := "ppp_grg_fin_" + date.Format("20060102")
 
 	// CDDIS: обычный недельный каталог. Никакого /products/mgex/ здесь нет.
 	weekDir := fmt.Sprintf("/gnss/products/%d", week)
-	c := wumProductCandidate{
-		label:   "WUM0MGXRAP",
+	c := cnesProductCandidate{
+		label:   "GRG0MGXFIN",
 		dir:     weekDir,
-		sp3Name: fmt.Sprintf("WUM0MGXRAP_%d%03d0000_01D_05M_ORB.SP3.gz", year, doy),
-		clkName: fmt.Sprintf("WUM0MGXRAP_%d%03d0000_01D_30S_CLK.CLK.gz", year, doy),
-		erpName: fmt.Sprintf("WUM0MGXRAP_%d%03d0000_01D_01D_ERP.ERP.gz", year, doy),
-		biaName: fmt.Sprintf("WUM0MGXRAP_%d%03d0000_01D_01D_OSB.BIA.gz", year, doy),
+		sp3Name: fmt.Sprintf("GRG0MGXFIN_%d%03d0000_01D_05M_ORB.SP3.gz", year, doy),
+		clkName: fmt.Sprintf("GRG0MGXFIN_%d%03d0000_01D_30S_CLK.CLK.gz", year, doy),
+		erpName: fmt.Sprintf("GRG0OPSFIN_%d%03d0000_07D_01D_ERP.ERP.gz", weekStartYear, weekStartDOY),
+		biaName: fmt.Sprintf("GRG0MGXFIN_%d%03d0000_01D_01D_OSB.BIA.gz", year, doy),
+		attName: fmt.Sprintf("GRG0MGXFIN_%d%03d0000_01D_30S_ATT.OBX.gz", year, doy),
 	}
 
 	lock := d.lockFor(cacheKey)
 	lock.Lock()
 	defer lock.Unlock()
 
-	if nonEmptyFile(sp3Out) && nonEmptyFile(clkOut) && (!requireBIA || nonEmptyFile(biaOut)) {
-		d.logger.Infof("[cache hit] %s: WUM0MGXRAP SP3/CLK/BIA", cacheKey)
+	if nonEmptyFile(sp3Out) && nonEmptyFile(clkOut) && nonEmptyFile(attOut) && (!requireBIA || nonEmptyFile(biaOut)) {
+		d.logger.Infof("[cache hit] %s: GRG0MGXFIN SP3/CLK/BIA/ATT", cacheKey)
 		return &PPPProductSet{
-			Source:        "WUM",
-			Series:        "WUM0MGXRAP",
+			Source:        "GRG",
+			Series:        "GRG0MGXFIN",
 			EphemerisFile: sp3Out,
 			ClockFile:     clkOut,
 			ERPFile:       existingFileOrEmpty(erpOut),
 			BIAFile:       existingFileOrEmpty(biaOut),
+			AttitudeFile:  attOut,
 		}, nil
 	}
 
-	sp3Download := filepath.Join(cacheDir, "wum_rap_sp3.download")
-	clkDownload := filepath.Join(cacheDir, "wum_rap_clk.download")
-	erpDownload := filepath.Join(cacheDir, "wum_rap_erp.download")
-	biaDownload := filepath.Join(cacheDir, "wum_rap_bia.download")
+	sp3Download := filepath.Join(cacheDir, "grg_fin_sp3.download")
+	clkDownload := filepath.Join(cacheDir, "grg_fin_clk.download")
+	erpDownload := filepath.Join(cacheDir, "grg_fin_erp.download")
+	biaDownload := filepath.Join(cacheDir, "grg_fin_bia.download")
+	attDownload := filepath.Join(cacheDir, "grg_fin_att.download")
 
 	// Не оставляем частично скачанный комплект от предыдущей неудачной попытки.
 	for _, p := range []string{
-		sp3Download, clkDownload, erpDownload, biaDownload,
-		sp3Out, clkOut, erpOut, biaOut,
+		sp3Download, clkDownload, erpDownload, biaDownload, attDownload,
+		sp3Out, clkOut, erpOut, biaOut, attOut,
 	} {
 		_ = os.Remove(p)
 	}
 
-	if err := d.downloadWUMProductFile(c, c.sp3Name, sp3Download); err != nil {
-		return nil, d.cleanupWUMAttempt(
+	if err := d.downloadCNESProductFile(c, c.sp3Name, sp3Download); err != nil {
+		return nil, d.cleanupCNESAttempt(
 			fmt.Errorf("%s SP3: %w", c.label, err),
-			sp3Download, clkDownload, erpDownload, biaDownload,
-			sp3Out, clkOut, erpOut, biaOut,
+			sp3Download, clkDownload, erpDownload, biaDownload, attDownload,
+			sp3Out, clkOut, erpOut, biaOut, attOut,
 		)
 	}
 
-	if err := d.downloadWUMProductFile(c, c.clkName, clkDownload); err != nil {
-		return nil, d.cleanupWUMAttempt(
+	if err := d.downloadCNESProductFile(c, c.attName, attDownload); err != nil {
+		return nil, d.cleanupCNESAttempt(fmt.Errorf("%s ATT: %w", c.label, err),
+			sp3Download, clkDownload, erpDownload, biaDownload, attDownload, sp3Out, clkOut, erpOut, biaOut, attOut)
+	}
+
+	if err := d.downloadCNESProductFile(c, c.clkName, clkDownload); err != nil {
+		return nil, d.cleanupCNESAttempt(
 			fmt.Errorf("%s CLK: %w", c.label, err),
-			sp3Download, clkDownload, erpDownload, biaDownload,
-			sp3Out, clkOut, erpOut, biaOut,
+			sp3Download, clkDownload, erpDownload, biaDownload, attDownload,
+			sp3Out, clkOut, erpOut, biaOut, attOut,
 		)
 	}
 
 	biaAvailable := true
-	if err := d.downloadWUMProductFile(c, c.biaName, biaDownload); err != nil {
+	if err := d.downloadCNESProductFile(c, c.biaName, biaDownload); err != nil {
 		biaAvailable = false
 		if requireBIA {
-			return nil, d.cleanupWUMAttempt(
+			return nil, d.cleanupCNESAttempt(
 				fmt.Errorf("%s BIA: %w", c.label, err),
-				sp3Download, clkDownload, erpDownload, biaDownload,
-				sp3Out, clkOut, erpOut, biaOut,
+				sp3Download, clkDownload, erpDownload, biaDownload, attDownload,
+				sp3Out, clkOut, erpOut, biaOut, attOut,
 			)
 		}
 		d.logger.Warnf("[%s] %s BIA unavailable; float PPP will continue without AR bias: %v", taskID, c.label, err)
 	}
 
 	if err := d.decompressFile(sp3Download, sp3Out); err != nil {
-		return nil, d.cleanupWUMAttempt(
+		return nil, d.cleanupCNESAttempt(
 			fmt.Errorf("%s unpack SP3: %w", c.label, err),
-			sp3Download, clkDownload, erpDownload, biaDownload,
-			sp3Out, clkOut, erpOut, biaOut,
+			sp3Download, clkDownload, erpDownload, biaDownload, attDownload,
+			sp3Out, clkOut, erpOut, biaOut, attOut,
 		)
 	}
+	if err := d.decompressFile(attDownload, attOut); err != nil {
+		return nil, d.cleanupCNESAttempt(fmt.Errorf("%s unpack ATT: %w", c.label, err),
+			sp3Download, clkDownload, erpDownload, biaDownload, attDownload,
+			sp3Out, clkOut, erpOut, biaOut, attOut)
+	}
 	if err := d.decompressFile(clkDownload, clkOut); err != nil {
-		return nil, d.cleanupWUMAttempt(
+		return nil, d.cleanupCNESAttempt(
 			fmt.Errorf("%s unpack CLK: %w", c.label, err),
-			sp3Download, clkDownload, erpDownload, biaDownload,
-			sp3Out, clkOut, erpOut, biaOut,
+			sp3Download, clkDownload, erpDownload, biaDownload, attDownload,
+			sp3Out, clkOut, erpOut, biaOut, attOut,
 		)
 	}
 
@@ -829,10 +847,10 @@ func (d *FileDownloader) DownloadWUMPPPProducts(date time.Time, taskID string, r
 	if biaAvailable {
 		if err := d.decompressFile(biaDownload, biaOut); err != nil {
 			if requireBIA {
-				return nil, d.cleanupWUMAttempt(
+				return nil, d.cleanupCNESAttempt(
 					fmt.Errorf("%s unpack BIA: %w", c.label, err),
-					sp3Download, clkDownload, erpDownload, biaDownload,
-					sp3Out, clkOut, erpOut, biaOut,
+					sp3Download, clkDownload, erpDownload, biaDownload, attDownload,
+					sp3Out, clkOut, erpOut, biaOut, attOut,
 				)
 			}
 			d.logger.Warnf("[%s] %s BIA unpack failed; float PPP will continue: %v", taskID, c.label, err)
@@ -842,10 +860,10 @@ func (d *FileDownloader) DownloadWUMPPPProducts(date time.Time, taskID string, r
 		}
 	}
 
-	// ERP необязателен для завершения загрузки. Если WUM ERP отсутствует,
+	// ERP необязателен для завершения загрузки. Если CNES/CLS GRG ERP отсутствует,
 	// другой центр не подмешиваем.
 	erpFile := ""
-	if err := d.downloadWUMProductFile(c, c.erpName, erpDownload); err != nil {
+	if err := d.downloadCNESProductFile(c, c.erpName, erpDownload); err != nil {
 		d.logger.Warnf("[%s] %s ERP unavailable; continuing without ERP: %v", taskID, c.label, err)
 	} else if err := d.decompressFile(erpDownload, erpOut); err != nil {
 		d.logger.Warnf("[%s] %s ERP unpack failed; continuing without ERP: %v", taskID, c.label, err)
@@ -854,37 +872,38 @@ func (d *FileDownloader) DownloadWUMPPPProducts(date time.Time, taskID string, r
 		erpFile = erpOut
 	}
 
-	for _, p := range []string{sp3Download, clkDownload, erpDownload, biaDownload} {
+	for _, p := range []string{sp3Download, clkDownload, erpDownload, biaDownload, attDownload} {
 		_ = os.Remove(p)
 	}
 
 	d.logger.Infof(
-		"[%s] Downloaded WUM0MGXRAP product set: SP3=%s CLK=%s ERP=%s BIA=%s",
-		taskID, sp3Out, clkOut, erpFile, biaFile,
+		"[%s] Downloaded GRG0MGXFIN product set: SP3=%s CLK=%s ERP=%s BIA=%s ATT=%s",
+		taskID, sp3Out, clkOut, erpFile, biaFile, attOut,
 	)
 
 	return &PPPProductSet{
-		Source:        "WUM",
-		Series:        "WUM0MGXRAP",
+		Source:        "GRG",
+		Series:        "GRG0MGXFIN",
 		EphemerisFile: sp3Out,
 		ClockFile:     clkOut,
 		ERPFile:       erpFile,
 		BIAFile:       biaFile,
+		AttitudeFile:  attOut,
 	}, nil
 }
 
-// downloadWUMProductFile скачивает продукт WUM из недельного каталога CDDIS.
-func (d *FileDownloader) downloadWUMProductFile(c wumProductCandidate, name, destPath string) error {
+// downloadCNESProductFile скачивает продукт GRG из каталога GPS-недели CDDIS.
+func (d *FileDownloader) downloadCNESProductFile(c cnesProductCandidate, name, destPath string) error {
 	remotePath := strings.TrimRight(c.dir, "/") + "/" + name
 	return d.downloadFTP(remotePath, destPath)
 }
 
-// cleanupWUMAttempt удаляет частично сформированный комплект и возвращает ошибку.
-func (d *FileDownloader) cleanupWUMAttempt(err error, paths ...string) error {
+// cleanupCNESAttempt удаляет частично сформированный комплект и возвращает ошибку.
+func (d *FileDownloader) cleanupCNESAttempt(err error, paths ...string) error {
 	for _, p := range paths {
 		_ = os.Remove(p)
 	}
-	return fmt.Errorf("failed to download a complete WUM0MGXRAP PPP product set: %w", err)
+	return fmt.Errorf("failed to download a complete GRG0MGXFIN PPP product set: %w", err)
 }
 
 func nonEmptyFile(path string) bool {

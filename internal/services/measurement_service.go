@@ -3,6 +3,7 @@ package services
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"collaborative/internal/model"
 	"collaborative/internal/parsers"
 	"collaborative/internal/storage"
@@ -93,6 +94,13 @@ func (s *MeasurementService) ProcessMeasurement(
 		s.handleError(taskID, login, fmt.Sprintf("Failed to create work directory: %v", err))
 		return err
 	}
+	// Task work files are scratch data. Clean them on every return path,
+	// including solver errors and panics, rather than only after success.
+	defer func() {
+		if err := os.RemoveAll(workDir); err != nil {
+			s.logger.Warnf("Failed to remove work directory %s: %v", workDir, err)
+		}
+	}()
 
 	obsPath := filepath.Join(workDir, filepath.Base(filename))
 
@@ -150,7 +158,15 @@ func (s *MeasurementService) ProcessMeasurement(
 
 	telemetry.Default.SetStage(taskID, "products")
 	files := &ProcessingFiles{}
-	files.NavigationFile, _ = s.downloader.DownloadBroadcastEphemeris(date, taskID)
+	files.NavigationFile, err = s.downloader.DownloadBroadcastEphemeris(date, taskID)
+	if err != nil || files.NavigationFile == "" {
+		if err == nil {
+			err = fmt.Errorf("empty navigation file path")
+		}
+		procErr := fmt.Errorf("BRDC unavailable for %s: %w", date.Format("2006-01-02"), err)
+		s.handleError(taskID, login, procErr.Error())
+		return procErr
+	}
 
 	s.generateBLQIfAvailable(rinexPath, taskID, files)
 
@@ -161,11 +177,23 @@ func (s *MeasurementService) ProcessMeasurement(
 	case model.MethodPPP:
 		s.logger.Infof("Using PPP method for task: %s", taskID)
 
-		files.EphemerisFile, _ = s.downloader.DownloadPreciseEphemeris(date, taskID)
-		files.ClockFile, _ = s.downloader.DownloadPreciseClock(date, taskID)
-		files.ERPFile, _ = s.downloader.DownloadERP(date, taskID)
+		// PPP-AR products must share one analysis center and product series.
+		// Fetch the complete CNES/CLS GRG final set instead of independently selecting
+		// the first available SP3, CLK and BIA (which can mix final/rapid series).
+		productSet, productErr := s.downloader.DownloadCNESPPPProducts(date, taskID, true)
+		if productErr != nil {
+			msg := fmt.Sprintf("PRODUCTS_UNAVAILABLE: Для PPP-AR нет полного согласованного комплекта CNES/CLS GRG FIN SP3/CLK/BIA/ATT за %s: %v", date.Format("2006-01-02"), productErr)
+			s.handleError(taskID, login, msg)
+			return productErr
+		}
+		files.EphemerisFile = productSet.EphemerisFile
+		files.ClockFile = productSet.ClockFile
+		files.ERPFile = productSet.ERPFile
+		files.BIAFile = productSet.BIAFile
+		// Keep the service on RTKLIB's nominal yaw model until the new
+		// ORBEX attitude path has been validated on production observations.
+		files.AttitudeFile = ""
 		files.DCBFile, _ = s.downloader.DownloadDCB(date, taskID)
-		files.BIAFile, _ = s.downloader.DownloadBIA(date, taskID)
 
 		// Для PPP нужны точные эфемериды И точные часы. Если один из этих
 		// продуктов ещё не опубликован (Final ~2 недели, Rapid ~17ч, Ultra
@@ -242,8 +270,14 @@ func (s *MeasurementService) ProcessMeasurement(
 	telemetry.Default.SetStage(taskID, "saving")
 	outputData, err := os.ReadFile(outputPath)
 	if err != nil {
-		s.logger.Warnf("Failed to read output file: %v", err)
-		outputData = []byte("")
+		procErr := fmt.Errorf("failed to read solver output: %w", err)
+		s.handleError(taskID, login, procErr.Error())
+		return procErr
+	}
+	if len(bytes.TrimSpace(outputData)) == 0 {
+		procErr := fmt.Errorf("solver produced an empty output file")
+		s.handleError(taskID, login, procErr.Error())
+		return procErr
 	}
 
 	result := s.parseResult(outputData, taskID, login, config)
@@ -262,10 +296,6 @@ func (s *MeasurementService) ProcessMeasurement(
 	if err := s.taskStorage.SaveResult(result); err != nil {
 		s.handleError(taskID, login, fmt.Sprintf("Failed to save result: %v", err))
 		return err
-	}
-
-	if err := os.RemoveAll(workDir); err != nil {
-		s.logger.Warnf("Failed to remove work directory %s: %v", workDir, err)
 	}
 
 	completedAt := time.Now()
@@ -603,22 +633,21 @@ func (s *MeasurementService) parseResult(
 			taskID, result.FixRate, fixEpochs, totalEpochs)
 	}
 
-	// Ищем лучшее FIX решение (Q=1) с конца
+	// For PPP, prefer the latest ambiguity-fixed solution when one exists;
+	// otherwise return the latest float solution.
 	var bestSolution *Solution
 	for i := len(solutions) - 1; i >= 0; i-- {
 		if solutions[i].Q == 1 {
 			bestSolution = &solutions[i]
-			s.logger.Infof("Found best FIX solution (Q=1) at epoch %d", i+1)
+			s.logger.Infof("Selected latest FIX solution (Q=1) at epoch %d", i+1)
 			break
 		}
 	}
-
-	// Если Q=1 не найдено, ищем Q=6 (FLOAT)
 	if bestSolution == nil {
 		for i := len(solutions) - 1; i >= 0; i-- {
 			if solutions[i].Q == 6 {
 				bestSolution = &solutions[i]
-				s.logger.Infof("Found best FLOAT solution (Q=6) at epoch %d", i+1)
+				s.logger.Infof("Selected latest FLOAT solution (Q=6) at epoch %d", i+1)
 				break
 			}
 		}

@@ -461,6 +461,7 @@ func (h *MeasurementHandler) processTaskAsync(taskID, login string, config model
 			Status:       model.StatusFailed,
 			ErrorMessage: "Failed to read uploaded file",
 		})
+		h.cleanupPersistedUpload(taskID)
 		h.historyCache.Invalidate(login)
 		return
 	}
@@ -469,8 +470,9 @@ func (h *MeasurementHandler) processTaskAsync(taskID, login string, config model
 	if err := h.measurementSvc.ProcessMeasurement(ctx, taskID, login, &config, fileData, filename); err != nil {
 		h.logger.Errorf("Task %s failed: %v", taskID, err)
 	} else {
-		h.cleanupPersistedUpload(taskID)
+		h.logger.Infof("Task %s completed successfully", taskID)
 	}
+	h.cleanupPersistedUpload(taskID)
 
 	// Invalidate cache so next history request reflects updated status
 	h.historyCache.Invalidate(login)

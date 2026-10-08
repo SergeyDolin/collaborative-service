@@ -22,6 +22,7 @@ type ProcessingFiles struct {
 	DCBFile        string
 	ERPFile        string
 	BIAFile        string
+	AttitudeFile   string
 	BLQFile        string
 	BaseStationObs string
 }
@@ -417,6 +418,7 @@ func (g *ConfigGenerator) replaceParameters(
 	replacements["{{DCB_FILE}}"] = absFilePath(files.DCBFile)
 	replacements["{{ERP_FILE}}"] = absFilePath(files.ERPFile)
 	replacements["{{BIA_FILE}}"] = absFilePath(files.BIAFile)
+	replacements["{{ATT_FILE}}"] = absFilePath(files.AttitudeFile)
 	replacements["{{BLQ_FILE}}"] = absFilePath(files.BLQFile)
 	replacements["{{ATX_FILE}}"] = absFilePath(filepath.Join(g.templateDir, "..", "src", "igs20.atx"))
 
@@ -424,7 +426,7 @@ func (g *ConfigGenerator) replaceParameters(
 	if files.BIAFile == "" {
 		replacements["{{AR_PROD}}"] = "off"
 	} else {
-		replacements["{{AR_PROD}}"] = "osb_cod"
+		replacements["{{AR_PROD}}"] = "osb_grg"
 	}
 
 	for placeholder, value := range replacements {

@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"time"
 
+	"collaborative/internal/model"
 	"collaborative/internal/storage"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -93,6 +95,44 @@ func (m *Manager) cleanExpiredResults() {
 		m.logger.Warnf("Failed to clean expired tasks: %v", err)
 	} else {
 		m.logger.Debug("Expired tasks cleaned")
+	}
+	m.cleanStaleTaskWorkDirs()
+}
+
+// cleanStaleTaskWorkDirs removes old per-task scratch directories left behind
+// by older runs or process termination. Active tasks and shared tmp directories
+// (uploads, product cache, solver files) are never touched.
+func (m *Manager) cleanStaleTaskWorkDirs() {
+	entries, err := os.ReadDir(m.workDir)
+	if err != nil {
+		m.logger.Warnf("Failed to scan task work directories: %v", err)
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if _, err := uuid.Parse(entry.Name()); err != nil {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || time.Since(info.ModTime()) < oldFilesAge {
+			continue
+		}
+		task, err := m.taskStorage.GetTaskByID(entry.Name())
+		if err != nil {
+			m.logger.Warnf("Failed to check stale task directory %s: %v", entry.Name(), err)
+			continue
+		}
+		if task != nil && (task.Status == model.StatusPending || task.Status == model.StatusProcessing) {
+			continue
+		}
+		dir := filepath.Join(m.workDir, entry.Name())
+		if err := os.RemoveAll(dir); err != nil {
+			m.logger.Warnf("Failed to remove stale task directory %s: %v", dir, err)
+		} else {
+			m.logger.Infof("Removed stale task work directory: %s", dir)
+		}
 	}
 }
 
