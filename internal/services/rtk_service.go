@@ -112,7 +112,7 @@ func (r *RTKService) ProcessPPP(roverObs, navFile, sp3File, clkFile, configPath,
 
 	args := []string{
 		"-k", absPath(configPath),
-		"-c", "-y", "2", "-x", "3", "-stat", statFile,
+		"-y", "2", "-x", "3", "-stat", statFile,
 		"-o", outputFile,
 		absPath(roverObs), absPath(navFile), absPath(sp3File), absPath(clkFile),
 	}
@@ -121,13 +121,9 @@ func (r *RTKService) ProcessPPP(roverObs, navFile, sp3File, clkFile, configPath,
 	startTime := time.Now()
 
 	var stdout, stderr bytes.Buffer
-	completed := false
 	diagnosticDir := absPath(filepath.Join(r.workDir, "_diagnostics", taskID))
-	// Preserve diagnostics before MeasurementService removes the task directory.
+	// Preserve diagnostics for successful and failed tasks before scratch cleanup.
 	defer func() {
-		if completed {
-			return
-		}
 		if err := os.MkdirAll(diagnosticDir, 0755); err != nil {
 			r.logger.Errorf("PPP diagnostics directory: %v", err)
 			return
@@ -151,7 +147,7 @@ func (r *RTKService) ProcessPPP(roverObs, navFile, sp3File, clkFile, configPath,
 		if err := os.WriteFile(filepath.Join(diagnosticDir, "solver.log"), []byte(log), 0644); err != nil {
 			r.logger.Errorf("PPP solver log save: %v", err)
 		}
-		r.logger.Errorf("PPP failed: task=%s; diagnostics=%s", taskID, diagnosticDir)
+		r.logger.Infof("PPP diagnostics: task=%s; diagnostics=%s", taskID, diagnosticDir)
 	}()
 	cmd := exec.Command(binPath, args...)
 	cmd.Dir = filepath.Dir(binPath)
@@ -179,7 +175,6 @@ func (r *RTKService) ProcessPPP(roverObs, navFile, sp3File, clkFile, configPath,
 
 	r.logger.Infof("PPP completed in %.2f seconds, output: %s", time.Since(startTime).Seconds(), outputFile)
 	r.warnMissingStat(statFile, filepath.Base(binPath))
-	completed = true
 	return outputFile, nil
 }
 
