@@ -719,6 +719,7 @@ async function loadHistory() {
                 const fixRateHtml = fixRate ? ` <span>${fixRate}%</span>` : '';
                 resultHtml = `<div class="result-block">
                     <div class="stats-info">${getSolutionStatus(r.q, isStatic, r.fixRate)}${fixRateHtml} ${r.nSat?`<span><span data-icon="satellite" data-icon-size="12"></span> ${r.nSat}</span>`:''}</div>
+                    ${r.processingInfo ? `<p class="workflow-note" role="status"><strong>Получено: ${escHtml(r.processingInfo.method)}</strong> · ${escHtml(r.processingInfo.products)}<br>${escHtml(r.processingInfo.warning)}</p>` : ''}
                     ${coordsHtml}
                     <p class="workflow-note">B, L — градусы; H — высота над эллипсоидом.</p>
                     <div class="action-buttons">${dlBtn}${trBtn}${repBtn}</div>

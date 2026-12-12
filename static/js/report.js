@@ -30,9 +30,13 @@ function parseStatOutput(text) {
   }
   if (!line.startsWith('$SAT,')) continue;
   const f=line.split(',').map(v=>v.trim());
-  if (f.length < 15 || !/^[A-Z]?\d{2,3}$/.test(f[3] || '')) continue;
-  const sat=f[3], sys=satSystem(sat), resp=Number(f[6]), resc=Number(f[7]), used=Number(f[8])>0;
-  const row={pass,sat,sys,az:Number(f[4]),el:Number(f[5]),resp,resc,used,snr:Number(f[9]),fix:Number(f[10]),slip:Number(f[11]),lock:Number(f[12]),outc:Number(f[13]),slipc:Number(f[14]),rejc:Number(f[15])};
+  if (f.length < 16 || !/^[A-Z]?\d{2,3}$/.test(f[3] || '')) continue;
+  // Standard RTKLIB includes a frequency field after the satellite ID.
+  // Older saved rows without that field remain readable.
+  const offset=f.length>=17?1:0;
+  const number=i=>f[i+offset]!==''?Number(f[i+offset]):NaN;
+  const sat=f[3], sys=satSystem(sat), resp=number(6), resc=number(7), used=number(8)>0;
+  const row={pass,sat,sys,az:number(4),el:number(5),resp,resc,used,snr:number(9),fix:number(10),slip:number(11),lock:number(12),outc:number(13),slipc:number(14),rejc:number(15)};
   const rec=bySat[sat] ||= {sat,sys,code:[],phase:[],snr:[],el:[],seen:0,used:0,slips:0,rejections:0};
   const sysRec=bySystem[sys] ||= {name:sys,seen:0,used:0,slips:0,rejections:0,code:[],phase:[],snr:[],el:[]};
   const passRec=byPass[pass] ||= {name:pass,seen:0,used:0,code:[],phase:[]};
@@ -148,7 +152,7 @@ function residualSummaryList(r) {
 }
 function residualSection(statOutput) {
  const r=parseStatOutput(statOutput);
- if(!r.rows)return `<section><h2>Диагностика измерений</h2><p>Данные невязок отсутствуют для этой обработки. Они появятся после нового расчёта решателем с параметром <code>-stat residuals.stat</code>; в combined-режиме также читаются <code>residuals_forward.stat</code> и <code>residuals_backward.stat</code>.</p></section>`;
+ if(!r.rows)return `<section><h2>Диагностика измерений</h2><p>Для этой обработки не сохранены данные невязок. Запустите обработку повторно, чтобы получить диагностику измерений. Если после повторного расчёта раздел остаётся пустым, решатель не записал спутниковые невязки для этого режима.</p></section>`;
  const row=(s)=>`<tr><td>${esc(s.sat)}</td><td>${esc(s.sys)}</td><td>${fmt(s.usedRate,1)}%</td><td>${fmt(s.elStats.mean,1)}</td><td>${fmt(s.snrStats.mean,1)}</td><td>${esc(s.slips)}</td><td>${esc(s.rejections)}</td><td>${fmt(s.codeStats.rms,3)}</td><td>${fmt(s.codeStats.abs95,3)}</td><td>${fmt(s.phaseStats.rms,4)}</td><td>${fmt(s.phaseStats.abs95,4)}</td></tr>`;
  const sysRow=(s)=>`<tr><td>${esc(s.name)}</td><td>${esc(s.seen)}</td><td>${fmt(s.usedRate,1)}%</td><td>${fmt(s.elStats.mean,1)}</td><td>${fmt(s.snrStats.mean,1)}</td><td>${esc(s.slips)}</td><td>${esc(s.rejections)}</td><td>${fmt(s.codeStats.rms,3)}</td><td>${fmt(s.phaseStats.rms,4)}</td></tr>`;
  const passRow=(p)=>`<tr><td>${esc(p.name)}</td><td>${esc(p.seen)}</td><td>${fmt(p.usedRate,1)}%</td><td>${fmt(p.codeStats.rms,3)}</td><td>${fmt(p.codeStats.abs95,3)}</td><td>${fmt(p.phaseStats.rms,4)}</td><td>${fmt(p.phaseStats.abs95,4)}</td></tr>`;
@@ -214,6 +218,7 @@ function render(task, td, unavailable='') {
  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Отчёт ГНСС — ${esc(task.filename)}</title><style>
 *{box-sizing:border-box}body{margin:0;background:#edf2f7;color:#172b40;font:15px/1.5 Arial,sans-serif}main{max-width:1000px;margin:24px auto;background:white;padding:36px;border-radius:12px}h1{font-size:28px;margin:0}h2{font-size:19px;margin:0 0 10px}section{margin:26px 0;break-inside:avoid}p{margin:8px 0}.meta,.legend{font-size:inherit;color:#526478}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.card{padding:16px;background:#eff6ff;border-radius:8px}.card strong{display:block;font-size:21px}table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:8px;text-align:left;border-bottom:1px solid #e2e8f0}th{font-weight:500}thead{background:#eff6ff}svg{display:block;width:100%;height:auto;background:#f8fafc;border-radius:8px}svg text{font:11px Arial;fill:#526478}button{font:inherit;padding:9px 15px;border:1px solid #b8c7d8;background:white;border-radius:6px;cursor:pointer}.tools{display:flex;gap:10px;margin-bottom:20px}.scroll{overflow:auto}iframe{width:100%;height:400px;border:0}@media(max-width:600px){main{margin:0;padding:16px}.cards{grid-template-columns:1fr}h1{font-size:23px}}@media print{@page{margin:14mm}body{background:white;font-size:11pt}main{margin:0;padding:0;max-width:none}.tools,.map-controls{display:none}section{break-inside:avoid}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}.scroll{overflow:visible}table{font-size:9pt}iframe{height:300px}}
 </style></head><body><main><div class="tools"><button onclick="window.print()">Печать / сохранить PDF</button></div><h1>Отчёт об обработке ГНСС-наблюдений</h1><p>${esc(task.filename)}</p><p class="meta">Задача ${esc(task.id)} · сформирован ${esc(new Date().toLocaleString('ru-RU'))}</p>
+${r.processingInfo ? `<section><h2>Метод и качество решения</h2><p><strong>${esc(r.processingInfo.method === 'SPP' ? 'Абсолютный геометрический метод (SPP)' : r.processingInfo.method)}</strong> · ${esc(r.processingInfo.products)}</p><p>${esc(r.processingInfo.warning)}</p></section>` : ''}
 <section><h2>Координаты результата</h2><table>${row('Широта B, °',fmt(coord.lat,9))}${row('Долгота L, °',fmt(coord.lon,9))}${row('Эллипсоидальная высота H, м',fmt(coord.h,4))}${xyz?row('ECEF X / Y / Z (WGS 84), м',xyz.map(v=>fmt(v,4)).join(' / ')):''}</table></section>
 <section><h2>Карта местности</h2>${mapResult||mapPoints.length?`<div class="map-controls"><button id="load-map" data-map="${esc(mapDocument(mapPoints,mapResult))}" onclick="const f=document.createElement('iframe');f.title='Карта точек результата';f.srcdoc=this.dataset.map;document.getElementById('map').append(f);this.disabled=true;this.textContent='Карта открыта'">Загрузить карту OpenStreetMap</button></div><div id="map"></div>`:'<p>Карта недоступна для этих координат.</p>'}</section>
 ${unavailable?`<p role="status">${esc(unavailable)}</p>`:''}

@@ -163,7 +163,7 @@ func (s *MeasurementService) ProcessMeasurement(
 		if err == nil {
 			err = fmt.Errorf("empty navigation file path")
 		}
-		procErr := fmt.Errorf("BRDC unavailable for %s: %w", date.Format("2006-01-02"), err)
+		procErr := fmt.Errorf("Не удалось получить решение: навигационные данные BRDC за %s недоступны; они необходимы и для PPP, и для абсолютного метода SPP: %w", date.Format("2006-01-02"), err)
 		s.handleError(taskID, login, procErr.Error())
 		return procErr
 	}
@@ -175,59 +175,7 @@ func (s *MeasurementService) ProcessMeasurement(
 
 	switch config.Method {
 	case model.MethodPPP:
-		s.logger.Infof("Using PPP method for task: %s", taskID)
-
-		// PPP-AR products must share one analysis center and product series.
-		// Fetch the complete CNES/CLS GRG final set instead of independently selecting
-		// the first available SP3, CLK and BIA (which can mix final/rapid series).
-		productSet, productErr := s.downloader.DownloadCNESPPPProducts(date, taskID, true)
-		if productErr != nil {
-			msg := fmt.Sprintf("PRODUCTS_UNAVAILABLE: Для PPP-AR нет полного согласованного комплекта CNES/CLS GRG FIN SP3/CLK/BIA/ATT за %s: %v", date.Format("2006-01-02"), productErr)
-			s.handleError(taskID, login, msg)
-			return productErr
-		}
-		files.EphemerisFile = productSet.EphemerisFile
-		files.ClockFile = productSet.ClockFile
-		files.ERPFile = productSet.ERPFile
-		files.BIAFile = productSet.BIAFile
-		// Keep the service on RTKLIB's nominal yaw model until the new
-		// ORBEX attitude path has been validated on production observations.
-		files.AttitudeFile = ""
-		files.DCBFile, _ = s.downloader.DownloadDCB(date, taskID)
-
-		// Для PPP нужны точные эфемериды И точные часы. Если один из этих
-		// продуктов ещё не опубликован (Final ~2 недели, Rapid ~17ч, Ultra
-		// ~3ч после выпуска), обработку запускать бессмысленно — сообщаем
-		// пользователю подождать до появления данных за эту дату.
-		if files.EphemerisFile == "" || files.ClockFile == "" {
-			// Префикс PRODUCTS_UNAVAILABLE: фронт распознаёт такие задачи и
-			// показывает сообщение отдельным баннером, а саму задачу удаляет
-			// (чтобы не оставалась в истории как ошибочная).
-			msg := fmt.Sprintf(
-				"PRODUCTS_UNAVAILABLE: Точные эфемериды/часы за %s ещё не "+
-					"опубликованы центрами IGS. Для PPP-обработки данных "+
-					"«день в день» нужно дождаться выхода Ultra-Rapid "+
-					"продукта (обычно в течение суток после наблюдений). "+
-					"Попробуйте запустить обработку повторно позже — как "+
-					"правило, на следующий день данные уже доступны.",
-				date.Format("2006-01-02"))
-			s.handleError(taskID, login, msg)
-			return fmt.Errorf("precise products not yet available for %s", date.Format("2006-01-02"))
-		}
-
-		// ← obsPath передаётся как источник для чтения антенны
-		telemetry.Default.SetStage(taskID, "configuring")
-		configPath, cfgErr := s.configGen.GenerateConfig(*config, taskID, date, files, rinexPath, obsPath)
-		if cfgErr != nil {
-			s.handleError(taskID, login, fmt.Sprintf("Config generation failed: %v", cfgErr))
-			return cfgErr
-		}
-
-		telemetry.Default.SetStage(taskID, "calculating")
-		outputPath, procErr = s.rtk.ProcessPPP(
-			rinexPath, files.NavigationFile,
-			files.EphemerisFile, files.ClockFile,
-			configPath, taskID, config.DeviceType)
+		outputPath, procErr = s.processPPPWithFallback(ctx, taskID, date, config, files, rinexPath, obsPath)
 
 	case model.MethodRelative:
 		s.logger.Infof("Using Relative method for task: %s", taskID)
@@ -281,6 +229,12 @@ func (s *MeasurementService) ProcessMeasurement(
 	}
 
 	result := s.parseResult(outputData, taskID, login, config)
+	if result.Q <= 0 || result.LastSolutionLine == "" {
+		procErr := fmt.Errorf("Не удалось получить координаты: решатель не выдал допустимых эпох решения")
+		s.handleError(taskID, login, procErr.Error())
+		return procErr
+	}
+	result.StatOutput = s.rtk.readStatOutput(outputPath)
 	result.RawOutput += satelliteReport(rinexPath, files.EphemerisFile, files.NavigationFile, outputData, config.Mode == model.ModeStatic)
 	// Статика хранится дольше (результат фиксированной точки, не траектория).
 	// Кинематика — траектория движения, минимальный TTL.
@@ -540,6 +494,7 @@ func (s *MeasurementService) parseResult(
 		TaskID:         taskID,
 		UserLogin:      login,
 		RawOutput:      string(outputData),
+		ProcessingInfo: model.ParseProcessingInfo(string(outputData)),
 		FullResultFile: outputData,
 		CreatedAt:      time.Now(),
 	}
@@ -572,8 +527,8 @@ func (s *MeasurementService) parseResult(
 			continue
 		}
 
-		fields := strings.Fields(line)
-		if len(fields) < 7 {
+		fields := validPositionFields(line)
+		if fields == nil {
 			continue
 		}
 

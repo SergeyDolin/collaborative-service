@@ -120,6 +120,11 @@ func (g *ConfigGenerator) GenerateConfig(
 	antFile := rinexPath
 	if len(antennaSourcePath) > 0 && antennaSourcePath[0] != "" {
 		antFile = antennaSourcePath[0]
+		// Gzip input is removed during decompression; read the resulting RINEX.
+		if _, err := os.Stat(antFile); err != nil || strings.HasSuffix(strings.ToLower(antFile), ".gz") {
+			g.logger.Infof("[%s] Antenna source unavailable or compressed; using RINEX %s", taskID, rinexPath)
+			antFile = rinexPath
+		}
 	}
 
 	var ant AntennaInfo
@@ -433,6 +438,31 @@ func (g *ConfigGenerator) replaceParameters(
 		content = strings.ReplaceAll(content, placeholder, value)
 	}
 
+	// Templates may contain literal AR options. Enforce float mode even for
+	// older deployed templates, including the constellation-specific switches.
+	if config.Method == model.MethodPPP && (config.ARMode == model.AROff || files.BIAFile == "") {
+		keys := []string{"pos2-armode", "pos2-gloarmode", "pos2-bdsarmode"}
+		// arprod selects the OSB reader as well as AR conventions. Keep it
+		// active for matched GRG code/phase corrections in a float solution.
+		if files.BIAFile == "" {
+			keys = append(keys, "pos1-arprod")
+		}
+		for _, key := range keys {
+			lines := strings.Split(content, "\n")
+			found := false
+			for i, line := range lines {
+				name, _, ok := strings.Cut(line, "=")
+				if ok && strings.TrimSpace(name) == key {
+					lines[i] = key + " =off"
+					found = true
+				}
+			}
+			content = strings.Join(lines, "\n")
+			if !found {
+				content += "\n" + key + " =off\n"
+			}
+		}
+	}
 	return content
 }
 

@@ -510,12 +510,17 @@ type precisePairCandidate struct {
 // center with the first available clock from another can leave a systematic PPP
 // coordinate bias while the FIX percentage barely changes.
 func (d *FileDownloader) DownloadPreciseOrbitClock(date time.Time, taskID string) (string, string, error) {
+	sp3, clk, _, err := d.downloadPreciseOrbitClock(date, taskID)
+	return sp3, clk, err
+}
+
+func (d *FileDownloader) downloadPreciseOrbitClock(date time.Time, taskID string) (string, string, string, error) {
 	week, dow := getGPSWeekAndDOW(date)
 	year, doy := getYearDay(date)
 
 	cacheDir, err := d.cacheDateDir(date)
 	if err != nil {
-		return "", "", fmt.Errorf("cache dir: %w", err)
+		return "", "", "", fmt.Errorf("cache dir: %w", err)
 	}
 
 	sp3Out := filepath.Join(cacheDir, "paired.sp3")
@@ -643,12 +648,14 @@ func (d *FileDownloader) DownloadPreciseOrbitClock(date time.Time, taskID string
 	if sp3Info, sp3Err := os.Stat(sp3Out); sp3Err == nil && sp3Info.Size() > 0 {
 		if clkInfo, clkErr := os.Stat(clkOut); clkErr == nil && clkInfo.Size() > 0 {
 			d.logger.Infof("[cache hit] %s: %s + %s", cacheKey, sp3Out, clkOut)
-			return sp3Out, clkOut, nil
+			source, _ := os.ReadFile(filepath.Join(cacheDir, "paired.source"))
+			return sp3Out, clkOut, strings.TrimSpace(string(source)), nil
 		}
 	}
 
 	var lastErr error
 	for _, c := range candidates {
+		_ = os.Remove(filepath.Join(cacheDir, "paired.source"))
 		os.Remove(sp3Download)
 		os.Remove(clkDownload)
 		os.Remove(sp3Out)
@@ -678,13 +685,16 @@ func (d *FileDownloader) DownloadPreciseOrbitClock(date time.Time, taskID string
 		os.Remove(sp3Download)
 		os.Remove(clkDownload)
 		d.logger.Infof("[%s] Downloaded matched precise products %s: %s + %s", taskID, c.label, sp3Out, clkOut)
-		return sp3Out, clkOut, nil
+		if err := os.WriteFile(filepath.Join(cacheDir, "paired.source"), []byte(c.label), 0644); err != nil {
+			d.logger.Warnf("Product source metadata: %v", err)
+		}
+		return sp3Out, clkOut, c.label, nil
 	}
 
 	if lastErr == nil {
 		lastErr = fmt.Errorf("no precise product candidates")
 	}
-	return "", "", fmt.Errorf("failed to download matched precise orbit/clock pair: %w", lastErr)
+	return "", "", "", fmt.Errorf("failed to download matched precise orbit/clock pair: %w", lastErr)
 }
 
 func (d *FileDownloader) downloadPrecisePairFile(ftpDir, name, url, destPath string) error {

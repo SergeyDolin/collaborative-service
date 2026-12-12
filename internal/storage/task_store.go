@@ -443,6 +443,7 @@ func (s *TaskStorage) GetResultByTaskID(taskID string) (*model.ProcessingResult,
 		return nil, fmt.Errorf("get result: %w", err)
 	}
 
+	result.ProcessingInfo = model.ParseProcessingInfo(result.RawOutput)
 	return &result, nil
 }
 
@@ -460,13 +461,14 @@ func (s *TaskStorage) GetUserTasksWithResults(userLogin string, limit, offset in
 		       COALESCE(r.fix_rate, 0),
 		       COALESCE(r.last_solution_line, ''), COALESCE(r.file_type, ''),
 		       (r.full_result_file IS NOT NULL AND octet_length(r.full_result_file) > 0) AS has_result_file,
-		       COALESCE(r.expires_at, NOW()) AS result_expires_at
+		       COALESCE(r.expires_at, NOW()) AS result_expires_at,
+		       split_part(split_part(COALESCE(r.raw_output, ''), '% processing_info: ', 2), E'\n', 1) AS processing_info
 		FROM processing_tasks t
 		LEFT JOIN processing_results r ON t.id = r.task_id
 		WHERE t.user_login = $1
 		  AND t.expires_at > NOW()
 		  AND (
-		    t.status IN ('pending', 'processing')
+		    t.status IN ('pending', 'processing', 'failed')
 		    OR (r.task_id IS NOT NULL AND r.expires_at > NOW())
 		  )
         AND ($4 = '' OR strpos(lower(t.filename), lower($4)) > 0)
@@ -492,6 +494,7 @@ func (s *TaskStorage) GetUserTasksWithResults(userLogin string, limit, offset in
 	for rows.Next() {
 		var (
 			id, userLogin, filename, status, errorMessage, lastSolutionLine, fileType string
+			processingInfoJSON                                                        string
 			configJSON                                                                []byte
 			createdAt                                                                 time.Time
 			completedAt                                                               *time.Time
@@ -509,7 +512,7 @@ func (s *TaskStorage) GetUserTasksWithResults(userLogin string, limit, offset in
 			&x, &y, &z, &lat, &lon, &height, &q, &nSat,
 			&sdx, &sdy, &sdz, &fixRate,
 			&lastSolutionLine, &fileType,
-			&hasResultFile, &resultExpiresAt,
+			&hasResultFile, &resultExpiresAt, &processingInfoJSON,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan task result: %w", err)
@@ -543,7 +546,8 @@ func (s *TaskStorage) GetUserTasksWithResults(userLogin string, limit, offset in
 		}
 
 		result := map[string]interface{}{
-			"x": x, "y": y, "z": z,
+			"processingInfo": model.ParseProcessingInfo(model.ProcessingInfoPrefix + processingInfoJSON),
+			"x":              x, "y": y, "z": z,
 			"latitude": lat, "longitude": lon, "height": height,
 			"q": q, "nSat": nSat,
 			"sdx": sdx, "sdy": sdy, "sdz": sdz,

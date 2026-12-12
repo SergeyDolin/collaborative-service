@@ -332,6 +332,7 @@ func (r *TaskRepositoryImpl) GetResultByTaskID(taskID string) (*model.Processing
 		return nil, nil // Результат не найден
 	}
 
+	result.ProcessingInfo = model.ParseProcessingInfo(result.RawOutput)
 	return &result, nil
 }
 

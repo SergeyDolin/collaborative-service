@@ -310,7 +310,7 @@ body { background:var(--paper); }
 }
 .ppp-lede {
     color:var(--ink-3); line-height:1.6; font-size:0.95rem;
-    max-width:780px; margin-bottom:26px;
+    max-width:860px; margin-bottom:26px;
 }
 .ppp-grid {
     display:grid; grid-template-columns:repeat(2, 1fr); gap:0;
@@ -332,8 +332,8 @@ body { background:var(--paper); }
 }
 .ppp-cell-value strong { font-weight:600; }
 .ppp-cell-note {
-    margin-top:6px; font-family:var(--font-mono); font-size:0.72rem;
-    color:var(--ink-3); line-height:1.5;
+    margin-top:10px; font-size:0.86rem;
+    color:var(--ink-3); line-height:1.75;
 }
 .ppp-cell-note a {
     color:var(--ink-2); text-decoration:none;
@@ -343,6 +343,18 @@ body { background:var(--paper); }
 .ppp-cell-note a:hover { color:var(--signal-dk); border-bottom-color:var(--signal-dk); }
 [data-theme="dark"] .ppp-cell-note a:hover { color:var(--signal); border-bottom-color:var(--signal); }
 
+.ppp-method-note {
+    margin-top:24px; padding:22px 24px;
+    border-left:2px solid var(--signal-dk);
+    background:var(--paper); border-radius:0 var(--r-lg) var(--r-lg) 0;
+}
+.ppp-method-note h3 {
+    margin:0 0 12px; font-size:1rem; font-weight:600; color:var(--ink);
+}
+.ppp-method-note p {
+    margin:0; color:var(--ink-3); font-size:0.86rem; line-height:1.75;
+}
+.ppp-method-note p + p { margin-top:12px; }
 .ppp-sources {
     margin-top:24px; padding-top:20px;
     border-top:1px dashed var(--paper-edge);
@@ -378,6 +390,8 @@ body { background:var(--paper); }
     .ppp-cell:nth-child(2n) {
         padding:18px 0; border-left:none;
     }
+    .ppp-cell:nth-last-child(2) { border-bottom:1px solid var(--paper-edge); }
+    .ppp-method-note { padding:18px; }
     .ppp-sources ul { grid-template-columns:1fr; }
 }
 .beta-status-grid { grid-template-columns:1fr; }
@@ -589,119 +603,157 @@ body { background:var(--paper); }
     <section class="ppp-section" aria-labelledby="ppp-title">
         <div class="ppp-section-head">
             <div>
-                <div class="ppp-eyebrow">Обработка · PPP-AR</div>
-                <h2 id="ppp-title">Модели и продукты, используемые при обработке</h2>
+                <div class="ppp-eyebrow">Научно-методическое обеспечение</div>
+                <h2 id="ppp-title">Модели и поправки при обработке ГНСС-измерений</h2>
             </div>
         </div>
         <p class="ppp-lede">
-            Сервис реализует пост-обработку методом Precise Point Positioning с разрешением фазовых
-            неоднозначностей (PPP-AR) на двух частотах (L1/L2 || L1/L5) для систем
-            GPS, ГЛОНАСС, Galileo и BeiDou.
+            В основе обработки лежит метод Precise Point Positioning (PPP) — определение
+            координат отдельного приёмника по кодовым и фазовым ГНСС-измерениям
+            с использованием точных орбит и поправок часов спутников.
+            В режиме PPP-AR дополнительно выполняется разрешение целочисленных
+            фазовых неоднозначностей. Ниже приведены исходные продукты и модели,
+            используемые для учёта основных источников погрешностей.
         </p>
         <div class="ppp-grid">
             <div class="ppp-cell">
-                <div class="ppp-cell-label">Точные эфемериды (SP3) и часы (CLK)</div>
-                <div class="ppp-cell-value">
-                    <strong>IGS</strong> (Final / Rapid / Ultra-Rapid),
-                    <strong>CODE</strong> (AIUB Bern),
-                    <strong>COD MGEX</strong>
-                </div>
+                <div class="ppp-cell-label">Орбиты и часы спутников</div>
+                <div class="ppp-cell-value"><strong>CNES/CLS · GRG0MGXFIN</strong></div>
                 <div class="ppp-cell-note">
-                    Источники:
-                    <a href="https://cddis.nasa.gov/archive/gnss/products/" target="_blank" rel="noopener">CDDIS/NASA</a>,
-                    <a href="https://igs.bkg.bund.de/" target="_blank" rel="noopener">IGS BKG</a>,
-                    <a href="http://ftp.aiub.unibe.ch/CODE_MGEX/CODE/" target="_blank" rel="noopener">AIUB CODE MGEX</a>
+                    Точные эфемериды SP3 задают положение спутников, а данные CLK —
+                    поправки их часов относительно опорной шкалы времени продукта.
+                    Основной набор включает финальные орбиты и часы одной серии GRG
+                    за дату наблюдений.
                 </div>
             </div>
             <div class="ppp-cell">
-                <div class="ppp-cell-label">Фазовые смещения OSB (для PPP-AR)</div>
-                <div class="ppp-cell-value">
-                    <strong>CODE MGEX OSB</strong> (Observation-Specific Signal Biases)
-                </div>
+                <div class="ppp-cell-label">Кодовые и фазовые аппаратурные смещения</div>
+                <div class="ppp-cell-value"><strong>GRG0MGXFIN · OSB</strong></div>
                 <div class="ppp-cell-note">
-                    Формат Bias-SINEX,
-                    <a href="http://ftp.aiub.unibe.ch/CODE_MGEX/CODE/" target="_blank" rel="noopener">COD0MGXFIN…_OSB.BIA</a>.
-                    См.
-                    <a href="https://files.igs.org/pub/data/format/sinex_bias_100.pdf" target="_blank" rel="noopener">SINEX Bias 1.00</a>
+                    В PPP-AR и PPP float на комплекте GRG кодовые и фазовые смещения
+                    учитываются по согласованному продукту OSB в формате Bias-SINEX
+                    для тех сигналов, для которых имеются поправки.
+                    Отдельные файлы дифференциальных кодовых смещений (DCB)
+                    в текущей схеме обработки не используются. В резервном PPP float
+                    без согласованного OSB внешние кодовые и фазовые поправки
+                    не вводятся. В абсолютном геометрическом методе используются
+                    предусмотренные навигационным сообщением групповые задержки
+                    (TGD/BGD), отличные от внешних продуктов DCB.
                 </div>
             </div>
             <div class="ppp-cell">
-                <div class="ppp-cell-label">Дифференциальные кодовые задержки (DCB)</div>
-                <div class="ppp-cell-value">
-                    <strong>CAS MGEX</strong> (Chinese Academy of Sciences), CODE
-                </div>
+                <div class="ppp-cell-label">Параметры вращения Земли</div>
+                <div class="ppp-cell-value"><strong>CNES/CLS · GRG0OPSFIN · ERP</strong></div>
                 <div class="ppp-cell-note">
-                    <a href="https://cddis.nasa.gov/archive/gnss/products/bias/" target="_blank" rel="noopener">CDDIS bias</a>,
-                    <a href="https://ftp.gipp.org.cn/" target="_blank" rel="noopener">GIPP (Wuhan)</a>
+                    Параметры движения полюса и неравномерности вращения Земли
+                    используются в моделях, зависящих от её ориентации.
+                    Для основного набора предусмотрен недельный продукт ERP
+                    того же центра анализа CNES/CLS, применяемый при его наличии.
                 </div>
             </div>
             <div class="ppp-cell">
-                <div class="ppp-cell-label">Параметры вращения Земли (ERP)</div>
-                <div class="ppp-cell-value">
-                    <strong>IGS ERP</strong> (Final / Rapid),
-                    <strong>COD MGEX ERP</strong>
-                </div>
+                <div class="ppp-cell-label">Фазовые центры антенн</div>
+                <div class="ppp-cell-value"><strong>igs20.atx · ANTEX</strong></div>
                 <div class="ppp-cell-note">
-                    Согласованы с
-                    <a href="https://iers-conventions.obspm.fr/" target="_blank" rel="noopener">IERS Conventions 2010</a>
+                    Калибровки PCO/PCV учитывают смещение среднего фазового центра
+                    антенны и изменение фазового отклика в зависимости от направления
+                    прихода сигнала. Используются калибровки спутниковых и приёмных
+                    антенн; для приёмной антенны требуется соответствующая запись
+                    в файле ANTEX.
                 </div>
             </div>
             <div class="ppp-cell">
-                <div class="ppp-cell-label">Калибровки антенн (PCO/PCV)</div>
-                <div class="ppp-cell-value">
-                    <strong>ANTEX igs20.atx</strong> — модель IGS20 (спутниковые и приёмные антенны)
-                </div>
+                <div class="ppp-cell-label">Ионосферная задержка</div>
+                <div class="ppp-cell-value"><strong>Двухчастотная ионосферно-свободная линейная комбинация</strong></div>
                 <div class="ppp-cell-note">
-                    <a href="https://files.igs.org/pub/station/general/igs20.atx" target="_blank" rel="noopener">igs20.atx</a>,
-                    <a href="https://files.igs.org/pub/data/format/antex14.txt" target="_blank" rel="noopener">формат ANTEX 1.4</a>
+                    Ионосферная задержка первого порядка исключается линейными
+                    комбинациями измерений на двух частотах, формируемыми отдельно
+                    для кодовых и фазовых наблюдений.
+                    Используется комбинация L1/L2; для двухчастотных наблюдений
+                    смартфонов предусмотрена комбинация L1/L5.
+                    Для других ГНСС используются соответствующие частотные пары.
                 </div>
             </div>
             <div class="ppp-cell">
                 <div class="ppp-cell-label">Тропосферная задержка</div>
-                <div class="ppp-cell-value">
-                    <strong>GPT3</strong> (эмпирическая модель) + оценка зенитной влажной задержки (ZWD) в фильтре
-                </div>
+                <div class="ppp-cell-value"><strong>GPT3 и оценивание влажной составляющей</strong></div>
                 <div class="ppp-cell-note">
-                    Böhm et al., 2015 —
-                    <a href="https://vmf.geo.tuwien.ac.at/" target="_blank" rel="noopener">TU Wien VMF</a>
-                    (сетка gpt3_1.grd)
+                    Задержка сигнала в нейтральной атмосфере учитывается с использованием
+                    эмпирической модели GPT3. Зенитная влажная задержка (ZWD)
+                    оценивается в фильтре совместно с координатами приёмника.
+                    Для стандартного PPP используется сетка gpt3_1.grd.
                 </div>
             </div>
             <div class="ppp-cell">
-                <div class="ppp-cell-label">Океаническая приливная нагрузка (BLQ)</div>
-                <div class="ppp-cell-value">
-                    <strong>FES2022</strong> через
-                    <a href="https://github.com/CNES/aviso-fes" target="_blank" rel="noopener" style="color:inherit;">pyfes</a>
-                    (CNES/AVISO)
-                </div>
+                <div class="ppp-cell-label">Приливы твёрдой Земли и полюсный прилив</div>
+                <div class="ppp-cell-value"><strong>IERS Conventions 2010</strong></div>
                 <div class="ppp-cell-note">
-                    Генерация BLQ по координатам станции,
-                    <a href="http://holt.oso.chalmers.se/loading/" target="_blank" rel="noopener">формат Onsala</a>
+                    Учитываются смещения пункта наблюдений, вызванные приливным
+                    воздействием Луны и Солнца, а также изменением центробежного
+                    потенциала при движении полюса Земли.
                 </div>
             </div>
             <div class="ppp-cell">
-                <div class="ppp-cell-label">Твёрдотельные приливы, полярные приливы</div>
-                <div class="ppp-cell-value">
-                    <strong>IERS Conventions 2010</strong>
-                </div>
+                <div class="ppp-cell-label">Океаническая приливная нагрузка</div>
+                <div class="ppp-cell-value"><strong>FES2022 · Океаническая приливная нагрузка</strong></div>
                 <div class="ppp-cell-note">
-                    Solid Earth tides, pole tide, permanent tide
+                    Поправка описывает деформацию земной коры под действием
+                    перераспределения массы океанической воды при приливах.
+                    Основной локальный расчёт по FES2022 учитывает вертикальную
+                    составляющую смещения станции; горизонтальные составляющие
+                    в этом варианте не рассчитываются. Коэффициенты записываются
+                    в формате BLQ. Резервный источник — сервис Scherneck/Bos
+                    с запросом модели FES2014b. При недоступности всех источников
+                    океаническая нагрузка не учитывается.
+                    <a href="https://doi.org/10.24400/527896/A01-2024.004" target="_blank" rel="noopener">Первоисточник FES2022</a>;
+                    <a href="https://www.aviso.altimetry.fr/fileadmin/documents/data/License_Aviso.pdf" target="_blank" rel="noopener">лицензия AVISO</a>.
                 </div>
             </div>
         </div>
+        <div class="ppp-method-note">
+            <h3>Условия применения продуктов</h3>
+            <p>
+                Основной набор орбит, часов и OSB GRG применяется как для PPP-AR,
+                так и для решения без целочисленной фиксации неоднозначностей (PPP float).
+                При его недоступности предусмотрены резервные пары орбит и часов
+                CODE, IGS, WUM и GFZ серий Final, Rapid и Ultra-Rapid.
+                Неподтверждённая согласованность продуктов отмечается в отчёте;
+                аппаратурные поправки без подтверждённой совместимости с часами
+                не применяются. Если решение PPP не получено, используется
+                абсолютный геометрический метод (SPP) по псевдодальностям
+                и широковещательным эфемеридам.
+            </p>
+            <p>
+                Фактически использованные продукты и режим решения указываются
+                в отчёте. Достигаемая точность зависит от качества и длительности
+                наблюдений, спутниковой геометрии и сходимости оценок.
+                Формальные СКП и статус фиксации неоднозначностей характеризуют
+                решение в рамках принятой модели и требуют независимого контроля
+                при оценке абсолютной точности координат.
+            </p>
+        </div>
         <div class="ppp-sources">
-            <div class="ppp-sources-label">Ключевые источники и стандарты</div>
+            <div class="ppp-sources-label">Источники продуктов и документация</div>
             <ul>
-                <li><a href="https://igs.org/products/" target="_blank" rel="noopener">IGS Products — Analysis Center outputs</a></li>
-                <li><a href="https://cddis.nasa.gov/Data_and_Derived_Products/GNSS/GNSS_data_and_product_archive.html" target="_blank" rel="noopener">CDDIS GNSS Archive (NASA)</a></li>
-                <li><a href="http://www.aiub.unibe.ch/research/code___analysis_center/" target="_blank" rel="noopener">CODE Analysis Center (AIUB Bern)</a></li>
-                <li><a href="https://igs.bkg.bund.de/" target="_blank" rel="noopener">IGS BKG Data Center (Frankfurt)</a></li>
-                <li><a href="https://glonass-iac.ru/" target="_blank" rel="noopener">ИАЦ КВНО ГЛОНАСС</a></li>
-                <li><a href="https://iers-conventions.obspm.fr/" target="_blank" rel="noopener">IERS Conventions 2010</a></li>
-                <li><a href="https://files.igs.org/pub/data/format/rinex_4.02.pdf" target="_blank" rel="noopener">RINEX 4.02 Format Specification</a></li>
-                <li><a href="https://www.researchgate.net/publication/319870312_VMF3GPT3_refined_discrete_and_empirical_troposphere_mapping_functions" target="_blank" rel="noopener">Böhm et al. (2015) — GPT3/VMF3</a></li>
-                <li><a href="https://link.springer.com/article/10.1007/s00190-007-0208-3" target="_blank" rel="noopener">Ge et al. (2008) — PPP with AR</a></li>
+                <li><a href="https://igsac-cnes.cls.fr/" target="_blank" rel="noopener">Центр анализа CNES/CLS</a></li>
+                <li><a href="https://igs.org/products/" target="_blank" rel="noopener">Продукты Международной службы ГНСС (IGS)</a></li>
+                <li><a href="https://cddis.nasa.gov/Data_and_Derived_Products/GNSS/GNSS_data_and_product_archive.html" target="_blank" rel="noopener">Архив ГНСС-данных CDDIS/NASA</a></li>
+                <li><a href="https://igs.bkg.bund.de/" target="_blank" rel="noopener">Центр данных IGS BKG</a></li>
+                <li><a href="https://iers-conventions.obspm.fr/" target="_blank" rel="noopener">Конвенции IERS 2010</a></li>
+                <li><a href="https://vmf.geo.tuwien.ac.at/" target="_blank" rel="noopener">Модели тропосферы · TU Wien</a></li>
+                <li><a href="https://files.igs.org/pub/data/format/sinex_bias_100.pdf" target="_blank" rel="noopener">Формат Bias-SINEX</a></li>
+                <li><a href="https://files.igs.org/pub/data/format/antex14.txt" target="_blank" rel="noopener">Формат ANTEX</a></li>
+                <li><a href="https://doi.org/10.24400/527896/A01-2024.004" target="_blank" rel="noopener">FES2022 · CNES, 2024 · DOI</a></li>
+                <li><a href="https://github.com/CNES/aviso-fes" target="_blank" rel="noopener">Исходный код pyfes · CNES/AVISO</a></li>
+                <li><a href="http://holt.oso.chalmers.se/loading/" target="_blank" rel="noopener">Океаническая нагрузка · Scherneck/Bos</a></li>
+                <li><a href="https://www.aviso.altimetry.fr/fileadmin/documents/data/License_Aviso.pdf" target="_blank" rel="noopener">Условия использования данных AVISO</a></li>
             </ul>
+            <p class="ppp-cell-note">
+                Продукт FES2022 создан при финансировании CNES организациями LEGOS,
+                NOVELTIS и CLS и предоставлен AVISO. В сервисе на его основе
+                рассчитываются производные коэффициенты нагрузки для станции.
+                Программа pyfes разработана в сотрудничестве LEGOS, CLS и CNES.
+            </p>
         </div>
     </section>
     <div class="stats-section">

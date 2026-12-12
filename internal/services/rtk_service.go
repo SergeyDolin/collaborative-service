@@ -42,6 +42,38 @@ func (r *RTKService) statPath(taskID string) string {
 	return absPath(filepath.Join(r.workDir, taskID, "residuals.stat"))
 }
 
+// readStatOutput collects diagnostics before the task's scratch files are removed.
+func (r *RTKService) readStatOutput(outputPath string) string {
+	paths, err := filepath.Glob(filepath.Join(filepath.Dir(outputPath), "residuals*.stat"))
+	if err != nil {
+		r.logger.Warnf("Residual stat lookup: %v", err)
+	}
+	var out strings.Builder
+	appendFile := func(path string) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				r.logger.Warnf("Read residual stat %s: %v", path, err)
+			}
+			return
+		}
+		if len(bytes.TrimSpace(data)) == 0 {
+			return
+		}
+		fmt.Fprintf(&out, "%% residual stat file: %s\n", filepath.Base(path))
+		out.Write(data)
+		out.WriteByte('\n')
+	}
+	for _, path := range paths {
+		appendFile(path)
+	}
+	// RTKLIB versions without a custom stat path use <output>.stat.
+	if out.Len() == 0 {
+		appendFile(outputPath + ".stat")
+	}
+	return out.String()
+}
+
 func (r *RTKService) warnMissingStat(statFile, solverName string) {
 	if _, err := os.Stat(statFile); err != nil {
 		r.logger.Warnf("%s completed but residual stat file was not created: %s (%v)", solverName, statFile, err)
@@ -112,7 +144,7 @@ func (r *RTKService) ProcessPPP(roverObs, navFile, sp3File, clkFile, configPath,
 
 	args := []string{
 		"-k", absPath(configPath),
-		"-y", "2", "-x", "3", "-stat", statFile,
+		"-y", "2", "-x", "0", "-stat", statFile,
 		"-o", outputFile,
 		absPath(roverObs), absPath(navFile), absPath(sp3File), absPath(clkFile),
 	}
@@ -120,46 +152,18 @@ func (r *RTKService) ProcessPPP(roverObs, navFile, sp3File, clkFile, configPath,
 	r.logger.Infof("Running PPP: %s %s", binPath, strings.Join(args, " "))
 	startTime := time.Now()
 
-	var stdout, stderr bytes.Buffer
-	diagnosticDir := absPath(filepath.Join(r.workDir, "_diagnostics", taskID))
-	// Preserve diagnostics for successful and failed tasks before scratch cleanup.
-	defer func() {
-		if err := os.MkdirAll(diagnosticDir, 0755); err != nil {
-			r.logger.Errorf("PPP diagnostics directory: %v", err)
-			return
-		}
-		for _, item := range []struct{ src, name string }{
-			{absPath(configPath), "processing.conf"},
-			{outputFile, "output.pos"},
-			{outputFile + ".trace", "output.pos.trace"},
-			{outputFile + ".stat", "output.pos.stat"},
-			{statFile, "residuals.stat"},
-		} {
-			data, err := os.ReadFile(item.src)
-			if err != nil {
-				continue
-			}
-			if err := os.WriteFile(filepath.Join(diagnosticDir, item.name), data, 0644); err != nil {
-				r.logger.Errorf("PPP diagnostic save %s: %v", item.name, err)
-			}
-		}
-		log := "stdout:\n" + stdout.String() + "\nstderr:\n" + stderr.String()
-		if err := os.WriteFile(filepath.Join(diagnosticDir, "solver.log"), []byte(log), 0644); err != nil {
-			r.logger.Errorf("PPP solver log save: %v", err)
-		}
-		r.logger.Infof("PPP diagnostics: task=%s; diagnostics=%s", taskID, diagnosticDir)
-	}()
+	var stderr bytes.Buffer
 	cmd := exec.Command(binPath, args...)
 	cmd.Dir = filepath.Dir(binPath)
-	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("Ошибка запуска решателя PPP: %w. Диагностика сохранена", err)
+		r.logger.Errorf("%s failed: %v, stderr: %s", filepath.Base(binPath), err, stderr.String())
+		return "", fmt.Errorf("Ошибка запуска решателя PPP: %w", err)
 	}
 
 	data, err := os.ReadFile(outputFile)
 	if err != nil {
-		return "", fmt.Errorf("Решатель PPP не создал файл координат. Диагностика сохранена")
+		return "", fmt.Errorf("Решатель PPP не создал файл координат")
 	}
 	hasSolution := false
 	for _, line := range strings.Split(string(data), "\n") {
@@ -170,7 +174,7 @@ func (r *RTKService) ProcessPPP(roverObs, navFile, sp3File, clkFile, configPath,
 		}
 	}
 	if !hasSolution {
-		return "", fmt.Errorf("Решатель PPP завершился без координат. Диагностика сохранена")
+		return "", fmt.Errorf("Решатель PPP завершился без координат")
 	}
 
 	r.logger.Infof("PPP completed in %.2f seconds, output: %s", time.Since(startTime).Seconds(), outputFile)
